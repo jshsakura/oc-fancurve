@@ -1,0 +1,20 @@
+# git tag v1.2.3 && git push origin v1.2.3
+# The release is the distribution: get.sh and the in-app updater both install its zip.
+name: release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/build.sh
+        env: { VERSION: "${{ github.ref_name }}" }
+      - run: scripts/check.sh
+      - run: scripts/package.sh "$GITHUB_REF_NAME"
+      - run: gh release create "$GITHUB_REF_NAME" "oc-fancurve-$GITHUB_REF_NAME.zip" --verify-tag --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }

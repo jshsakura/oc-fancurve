@@ -11,4 +11,4 @@ sudo rm -rf "/Library/Application Support/FanCurve"
 launchctl bootout gui/$UID/local.fancurve
 rm -f ~/Library/LaunchAgents/local.fancurve.plist
 rm -rf ~/Applications/"OC FanCurve.app"
-echo "제거 완료"
+echo "제거 완료 / Uninstalled / アンインストール完了"

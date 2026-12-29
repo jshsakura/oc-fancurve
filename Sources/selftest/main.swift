@@ -34,12 +34,17 @@ var off = Governor()
 check(off.step(temperature: 60, mode: .auto) == nil, "auto leaves the fan alone")
 check((try? JSONDecoder().decode(Request.self, from: Data(#"{"mode":"F0Tg"}"#.utf8))) == nil, "unknown mode rejected")
 
-do {
+check(Version("v1.10.0")! > Version("1.9.9")!, "versions compare numerically")
+check(Version("1.2.0-3-gabc")! == Version("v1.2.0")!, "dev builds count as their base version")
+check(Version("latest") == nil && Version("1.2") == nil && Version("1.x.0") == nil, "bad versions rejected")
+
+// CI machines have no fans: --no-hardware stops here.
+if !CommandLine.arguments.contains("--no-hardware") { do {
     let hw = try Hardware()
     print("     sensors \(hw.sensors), \(hw.temperature() ?? -1)°C, \(try hw.range(0)), \(hw.rpm(0) ?? -1) rpm")
     check(hw.temperature() != nil, "live temperature")
     if getuid() != 0 {
         check((try? hw.setTarget(0, rpm: hw.rpm(0) ?? 4000)) == nil, "unprivileged write refused")
     }
-} catch { check(false, "\(error)") }
+} catch { check(false, "\(error)") } }
 exit(failed == 0 ? 0 : 1)

@@ -3,16 +3,11 @@ import Combine
 import FanCore
 import SwiftUI
 
+/// Text from Resources/<language>.lproj, following the system language.
+func L(_ key: String) -> String { Bundle.main.localizedString(forKey: key, value: nil, table: nil) }
+
 extension FanMode {
-    var title: String {
-        switch self {
-        case .auto: return "기본"
-        case .quiet: return "조용"
-        case .balanced: return "균형"
-        case .cool: return "시원"
-        case .max: return "최대"
-        }
-    }
+    var title: String { L("mode.\(rawValue)") }
     var symbol: String {
         switch self {
         case .auto: return "apple.logo"
@@ -177,10 +172,10 @@ struct Graph: View {
                     .stroke(.cyan, style: .init(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
             }.frame(height: 40)
             HStack(spacing: 5) {
-                Circle().fill(.orange).frame(width: 5, height: 5); Text("온도")
-                Circle().fill(.cyan).frame(width: 5, height: 5).padding(.leading, 5); Text("팬")
+                Circle().fill(.orange).frame(width: 5, height: 5); Text(L("graph.temperature"))
+                Circle().fill(.cyan).frame(width: 5, height: 5).padding(.leading, 5); Text(L("graph.fan"))
                 Spacer()
-                Text(samples.count < Model.historyLength ? "실행 후" : "최근 5분")
+                Text(samples.count < Model.historyLength ? L("graph.sinceLaunch") : L("graph.last5"))
             }.font(.system(size: 9)).foregroundStyle(.secondary)
         }
         .padding(12)
@@ -214,13 +209,39 @@ struct ModeBar: View {
     }
 }
 
+struct UpdateButton: View {
+    @ObservedObject var updater: Updater
+    private var text: String {
+        switch updater.state {
+        case .idle: return "v\(updater.current)"
+        case .checking: return L("update.checking")
+        case .latest: return "v\(updater.current) · \(L("update.latest"))"
+        case .available(let v): return String(format: L("update.available"), v)
+        case .installing: return L("update.installing")
+        case .failed: return "v\(updater.current) · \(L("update.failed"))"
+        }
+    }
+    var body: some View {
+        var available = false
+        if case .available = updater.state { available = true }
+        return Button {
+            Task { if available { await updater.install() } else { await updater.check() } }
+        } label: {
+            Text(text).font(.system(size: 10, weight: available ? .semibold : .regular))
+                .foregroundStyle(available ? AnyShapeStyle(.cyan) : AnyShapeStyle(.secondary))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(L("update.help"))
+    }
+}
+
 struct Panel: View {
     @ObservedObject var model: Model
+    let updater: Updater
 
     private var notice: String? {
-        if model.conflict { return "Macs Fan Control이 같이 실행 중입니다. 서로 덮어쓰니 종료하세요." }
-        guard let s = model.status else { return "팬 제어 데몬에 연결되지 않아 읽기만 합니다." }
-        return s.error.map { "팬 제어 실패: \($0)" }
+        if model.conflict { return L("notice.conflict") }
+        guard let s = model.status else { return L("notice.noDaemon") }
+        return s.error.map { String(format: L("notice.failed"), $0) }
     }
 
     var body: some View {
@@ -236,11 +257,12 @@ struct Panel: View {
                 Text(n).font(.system(size: 10)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                UpdateButton(updater: updater)
                 Spacer()
                 Button { model.quit() } label: {
-                    Label("종료", systemImage: "power").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Label(L("quit"), systemImage: "power").font(.system(size: 10)).foregroundStyle(.secondary)
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain).help("팬 제어를 macOS에 돌려주고 종료")
+                }.buttonStyle(.plain).help(L("quit.help"))
             }.padding(.horizontal, 4)
         }
         .padding(12).frame(width: 264)
@@ -251,12 +273,14 @@ struct Panel: View {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let model = Model()
+    private let updater = Updater()
     private let item = NSStatusBar.system.statusItem(withLength: 36)
     private let popover = NSPopover()
     private var updates: AnyCancellable?
 
     func applicationDidFinishLaunching(_: Notification) {
-        let host = NSHostingController(rootView: Panel(model: model))
+        let host = NSHostingController(rootView: Panel(model: model, updater: updater))
+        updater.start()
         host.sizingOptions = .preferredContentSize
         popover.contentViewController = host
         popover.behavior = .transient
@@ -284,7 +308,18 @@ enum Main {
     @MainActor static func main() {
         // FanCurve --snapshot out.png: draw the menu bar image and panel to a file, to check the look.
         let a = CommandLine.arguments
-        if a.count == 3, a[1] == "--snapshot" { snapshot(to: a[2]); return }
+        if a.count >= 3, a[1] == "--snapshot" { snapshot(to: a[2]); return }
+        // FanCurve --update: check and install without the panel.
+        if a.count == 2, a[1] == "--update" {
+            Task {
+                let u = Updater()
+                await u.check()
+                print("\(u.current): \(u.state)")
+                if case .available = u.state { await u.install(); print(u.state == .failed ? "failed" : "installed") }
+                exit(u.state == .failed ? 1 : 0)
+            }
+            RunLoop.main.run()
+        }
         let delegate = AppDelegate()
         NSApplication.shared.delegate = delegate
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -294,7 +329,8 @@ enum Main {
 
 @MainActor
 func snapshot(to path: String) {
-    let model = Model()
+    let model = Model(), updater = Updater()
+    updater.start()
     RunLoop.main.run(until: Date() + 12)
     let host = NSHostingView(rootView: VStack(alignment: .leading, spacing: 0) {
         HStack {
@@ -302,7 +338,7 @@ func snapshot(to path: String) {
             Image(nsImage: menuBarImage(38))
             Image(nsImage: menuBarImage(95))
         }.padding(10)
-        Panel(model: model)
+        Panel(model: model, updater: updater)
     }
     .background(LinearGradient(colors: [.indigo.opacity(0.7), .teal.opacity(0.5)], startPoint: .top, endPoint: .bottom))
     .environment(\.colorScheme, .dark))
